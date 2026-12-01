@@ -1,0 +1,20 @@
+{
+  "name": "cisoteam",
+  "version": "5.0.0",
+  "private": true,
+  "description": "CISOTeam v5.0 — Unified SCF 2026.3 Connect, SCF Labs & SPECTRA Blue/Red/Purple Online Assurance Platform",
+  "scripts": {
+    "dev": "pnpm --parallel --filter @cisoteam/api --filter @cisoteam/web dev",
+    "build": "pnpm --filter @cisoteam/shared build && pnpm --filter @cisoteam/api build && pnpm --filter @cisoteam/web build",
+    "typecheck": "pnpm --recursive typecheck",
+    "test": "pnpm --filter @cisoteam/api test",
+    "db:migrate": "pnpm --filter @cisoteam/api db:migrate",
+    "db:seed": "pnpm --filter @cisoteam/api db:seed",
+    "db:reset": "pnpm --filter @cisoteam/api db:reset",
+    "fetch:scf": "node scripts/fetch-scf-2026-3.mjs",
+    "demo": "node scripts/demo-journeys.mjs"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

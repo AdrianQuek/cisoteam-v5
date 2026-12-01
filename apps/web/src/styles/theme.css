@@ -1,0 +1,123 @@
+@import "tailwindcss";
+
+:root {
+  --bg-deep: #061329;
+  --bg-secondary: #081B3A;
+  --bg-surface: #0B2452;
+  --bg-surface-hover: #102F68;
+  --border-subtle: rgba(148, 163, 184, 0.2);
+  --border-strong: rgba(56, 189, 248, 0.45);
+  --text-primary: #F1F5F9;
+  --text-secondary: #94A3B8;
+
+  --accent-grc: #2563EB;
+  --accent-blue: #38BDF8;
+  --accent-teal: #14B8A6;
+  --accent-cyan: #22D3EE;
+  --accent-ai: #8B5CF6;
+  --accent-red: #EF4444;
+  --accent-purple: #8B5CF6;
+  --status-warn: #F59E0B;
+  --status-critical: #EF4444;
+  --status-success: #22C55E;
+}
+
+[data-contrast="high"] {
+  --bg-deep: #000000;
+  --bg-secondary: #050B16;
+  --bg-surface: #0B1933;
+  --border-subtle: rgba(255, 255, 255, 0.45);
+  --border-strong: #38BDF8;
+  --text-primary: #FFFFFF;
+  --text-secondary: #E2E8F0;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html, body, #root {
+  height: 100%;
+  margin: 0;
+  background: var(--bg-deep);
+  color: var(--text-primary);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent-cyan);
+  outline-offset: 2px;
+}
+
+[data-reduced-motion="true"] *,
+[data-reduced-motion="true"] *::before,
+[data-reduced-motion="true"] *::after {
+  animation-duration: 0.001ms !important;
+  transition-duration: 0.001ms !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    transition-duration: 0.001ms !important;
+  }
+}
+
+.panel {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.75rem;
+}
+
+.panel-secondary {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.75rem;
+}
+
+.btn-primary {
+  background: var(--accent-grc);
+  color: #fff;
+  padding: 0.5rem 0.9rem;
+  border-radius: 0.5rem;
+  font-weight: 500;
+  font-size: 0.875rem;
+  cursor: pointer;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  transition: background 150ms ease, transform 120ms ease;
+}
+.btn-primary:hover {
+  background: #1D4ED8;
+}
+.btn-primary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn-secondary {
+  background: rgba(148, 163, 184, 0.12);
+  color: var(--text-primary);
+  padding: 0.45rem 0.85rem;
+  border-radius: 0.5rem;
+  font-weight: 500;
+  font-size: 0.875rem;
+  cursor: pointer;
+  border: 1px solid var(--border-subtle);
+  transition: background 150ms ease;
+}
+.btn-secondary:hover {
+  background: rgba(148, 163, 184, 0.22);
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.15rem 0.55rem;
+  border-radius: 9999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  border: 1px solid transparent;
+}
