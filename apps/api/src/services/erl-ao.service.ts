@@ -439,7 +439,7 @@ export class ErlAoService {
           .prepare(
             `SELECT COUNT(*) AS c
              FROM workspace_ao_assessments wa
-             JOIN scf_assessment_objectives ao ON ao.ao_id = wa.ao_id
+             LEFT JOIN scf_assessment_objectives ao ON ao.ao_id = wa.ao_id
              LEFT JOIN workspace_msr_controls msr ON msr.workspace_id = wa.workspace_id AND msr.scf_id = wa.scf_id
              WHERE ${where}`,
           )
@@ -458,7 +458,7 @@ export class ErlAoService {
                 msr.owner_name,
                 (SELECT COUNT(*) FROM ao_evidence_links l WHERE l.workspace_id = wa.workspace_id AND l.ao_id = wa.ao_id) AS evidence_count
          FROM workspace_ao_assessments wa
-         JOIN scf_assessment_objectives ao ON ao.ao_id = wa.ao_id
+         LEFT JOIN scf_assessment_objectives ao ON ao.ao_id = wa.ao_id
          LEFT JOIN workspace_msr_controls msr ON msr.workspace_id = wa.workspace_id AND msr.scf_id = wa.scf_id
          WHERE ${where}
          ORDER BY wa.scf_id ASC, wa.ao_id ASC
@@ -471,36 +471,43 @@ export class ErlAoService {
       total,
       limit,
       offset,
-      items: rows.map((r) => ({
-        id: r.id,
-        aoId: r.ao_id,
-        scfId: r.scf_id,
-        aoStatement: r.ao_statement,
-        reciprocalAos: r.reciprocal_aos || '',
-        sdpRecommended: r.sdp_recommended || '',
-        pptdfApplicability: r.pptdf_applicability || '',
-        scrCapAr: r.scr_cap_ar || '',
-        aoOrigins: r.ao_origins || '',
-        cmmcL1Ao: r.cmmc_l1_ao || '',
-        nist80053a: r.nist_800_53a || '',
-        nist800171a: r.nist_800_171a || '',
-        assetType: r.asset_type || '',
-        assessmentProcedure: r.assessment_procedure || '',
-        expectedResults: r.expected_results || '',
-        ownerName: r.owner_name || '',
-        status: r.status,
-        operationalFlag: r.operational_flag,
-        inherited: Number(r.inherited) === 1,
-        ccpVendorId: r.ccp_vendor_id ?? null,
-        methodExamine: Number(r.method_examine) === 1,
-        methodInterview: Number(r.method_interview) === 1,
-        methodTest: Number(r.method_test) === 1,
-        findingsNotes: r.findings_notes || '',
-        assessorName: r.assessor_name || '',
-        assessedAt: r.assessed_at ?? null,
-        evidenceCount: Number(r.evidence_count ?? 0),
-        updatedAt: r.updated_at,
-      })),
+      items: rows.map((r) => {
+        const statusStr = String(r.status || 'not_tested');
+        const humanAttestedStatus =
+          statusStr === 'met' ? 'satisfied' : statusStr === 'not_met' ? 'not_satisfied' : statusStr;
+        return {
+          id: r.id,
+          aoId: r.ao_id,
+          scfId: r.scf_id,
+          aoStatement: r.ao_statement || '',
+          reciprocalAos: r.reciprocal_aos || '',
+          sdpRecommended: r.sdp_recommended || '',
+          pptdfApplicability: r.pptdf_applicability || '',
+          scrCapAr: r.scr_cap_ar || '',
+          aoOrigins: r.ao_origins || '',
+          cmmcL1Ao: r.cmmc_l1_ao || '',
+          nist80053a: r.nist_800_53a || '',
+          nist800171a: r.nist_800_171a || '',
+          assetType: r.asset_type || '',
+          assessmentProcedure: r.assessment_procedure || '',
+          expectedResults: r.expected_results || '',
+          ownerName: r.owner_name || '',
+          status: statusStr,
+          humanAttestedStatus,
+          operationalFlag: r.operational_flag,
+          operationalStatus: r.operational_flag,
+          inherited: Number(r.inherited) === 1,
+          ccpVendorId: r.ccp_vendor_id ?? null,
+          methodExamine: Number(r.method_examine) === 1,
+          methodInterview: Number(r.method_interview) === 1,
+          methodTest: Number(r.method_test) === 1,
+          findingsNotes: r.findings_notes || '',
+          assessorName: r.assessor_name || '',
+          assessedAt: r.assessed_at ?? null,
+          evidenceCount: Number(r.evidence_count ?? 0),
+          updatedAt: r.updated_at,
+        };
+      }),
       attribution: SCF_CC_BY_ND_ATTRIBUTION,
     };
   }
@@ -525,9 +532,52 @@ export class ErlAoService {
     return Array.from(tokens);
   }
 
+  resolveCanonicalAoId(rawAoId: string): { aoId: string; scfId: string; reciprocalAos: string } | undefined {
+    const clean = rawAoId.trim();
+    let row = this.db
+      .prepare('SELECT ao_id, scf_id, reciprocal_aos FROM scf_assessment_objectives WHERE ao_id = ?')
+      .get(clean) as { ao_id: string; scf_id: string; reciprocal_aos: string } | undefined;
+    if (!row) {
+      // Support dot-notation alias such as AAT-01.1 -> AAT-01_A01
+      const m = clean.match(/^([A-Z]+-\d+(?:\.\d+)?)\.(\d+)$/);
+      if (m) {
+        const scfBase = m[1];
+        const ord = Number(m[2]);
+        const padded = `${scfBase}_A${String(ord).padStart(2, '0')}`;
+        row = this.db
+          .prepare('SELECT ao_id, scf_id, reciprocal_aos FROM scf_assessment_objectives WHERE ao_id = ?')
+          .get(padded) as { ao_id: string; scf_id: string; reciprocal_aos: string } | undefined;
+        if (!row) {
+          const allForScf = this.db
+            .prepare('SELECT ao_id, scf_id, reciprocal_aos FROM scf_assessment_objectives WHERE scf_id = ? ORDER BY ao_id ASC')
+            .all(scfBase) as Array<{ ao_id: string; scf_id: string; reciprocal_aos: string }>;
+          row = allForScf[Math.max(0, ord - 1)] ?? allForScf[0];
+        }
+      }
+    }
+    if (!row) return undefined;
+    return { aoId: row.ao_id, scfId: row.scf_id, reciprocalAos: row.reciprocal_aos || '' };
+  }
+
+  ensureScopedAosForControl(workspaceId: string, scfId: string): void {
+    const catalogAos = this.db
+      .prepare('SELECT ao_id, scf_id FROM scf_assessment_objectives WHERE scf_id = ? ORDER BY ao_id ASC')
+      .all(scfId) as Array<{ ao_id: string; scf_id: string }>;
+    const now = new Date().toISOString();
+    for (const ao of catalogAos) {
+      this.db
+        .prepare(
+          `INSERT OR IGNORE INTO workspace_ao_assessments (
+             id, workspace_id, ao_id, scf_id, status, updated_at
+           ) VALUES (?, ?, ?, ?, 'not_tested', ?)`,
+        )
+        .run(`wao_${crypto.randomUUID()}`, workspaceId, ao.ao_id, ao.scf_id, now);
+    }
+  }
+
   updateAo(
     workspaceId: string,
-    aoId: string,
+    rawAoId: string,
     input: {
       status?: 'not_tested' | 'in_progress' | 'met' | 'not_met' | 'not_applicable';
       methodExamine?: boolean;
@@ -540,7 +590,10 @@ export class ErlAoService {
     },
     user: AuthUser,
   ): Record<string, unknown> {
-    const existing = this.db
+    const resolved = this.resolveCanonicalAoId(rawAoId);
+    const aoId = resolved?.aoId ?? rawAoId;
+
+    let existing = this.db
       .prepare(
         `SELECT wa.*, ao.reciprocal_aos
          FROM workspace_ao_assessments wa
@@ -548,12 +601,39 @@ export class ErlAoService {
          WHERE wa.workspace_id = ? AND wa.ao_id = ?`,
       )
       .get(workspaceId, aoId) as Record<string, unknown> | undefined;
-    if (!existing) throw new Error(`Scoped AO ${aoId} not found in workspace`);
+
+    if (!existing && resolved) {
+      const now = new Date().toISOString();
+      this.db
+        .prepare(
+          `INSERT OR IGNORE INTO workspace_ao_assessments (
+             id, workspace_id, ao_id, scf_id, status, updated_at
+           ) VALUES (?, ?, ?, ?, 'not_tested', ?)`,
+        )
+        .run(`wao_${crypto.randomUUID()}`, workspaceId, resolved.aoId, resolved.scfId, now);
+      existing = this.db
+        .prepare(
+          `SELECT wa.*, ao.reciprocal_aos
+           FROM workspace_ao_assessments wa
+           JOIN scf_assessment_objectives ao ON ao.ao_id = wa.ao_id
+           WHERE wa.workspace_id = ? AND wa.ao_id = ?`,
+        )
+        .get(workspaceId, aoId) as Record<string, unknown> | undefined;
+    }
+    if (!existing) throw new Error(`Scoped AO ${rawAoId} not found in workspace`);
 
     const now = new Date().toISOString();
     const nextStatus = input.status ?? String(existing.status);
     const assessedAt =
       nextStatus !== 'not_tested' ? now : existing.assessed_at ? String(existing.assessed_at) : null;
+
+    const mEx = input.methodExamine === undefined ? existing.method_examine : input.methodExamine ? 1 : 0;
+    const mIn = input.methodInterview === undefined ? existing.method_interview : input.methodInterview ? 1 : 0;
+    const mTe = input.methodTest === undefined ? existing.method_test : input.methodTest ? 1 : 0;
+    const inh = input.inherited === undefined ? existing.inherited : input.inherited ? 1 : 0;
+    const ccp = input.ccpVendorId === undefined ? existing.ccp_vendor_id : input.ccpVendorId;
+    const notes = input.findingsNotes === undefined ? existing.findings_notes : input.findingsNotes;
+    const assessor = input.assessorName === undefined ? existing.assessor_name || user.displayName : input.assessorName;
 
     this.db
       .prepare(
@@ -563,20 +643,38 @@ export class ErlAoService {
              assessed_at = ?, updated_at = ?
          WHERE workspace_id = ? AND ao_id = ?`,
       )
-      .run(
-        nextStatus,
-        input.methodExamine === undefined ? existing.method_examine : input.methodExamine ? 1 : 0,
-        input.methodInterview === undefined ? existing.method_interview : input.methodInterview ? 1 : 0,
-        input.methodTest === undefined ? existing.method_test : input.methodTest ? 1 : 0,
-        input.inherited === undefined ? existing.inherited : input.inherited ? 1 : 0,
-        input.ccpVendorId === undefined ? existing.ccp_vendor_id : input.ccpVendorId,
-        input.findingsNotes === undefined ? existing.findings_notes : input.findingsNotes,
-        input.assessorName === undefined ? existing.assessor_name || user.displayName : input.assessorName,
-        assessedAt,
-        now,
-        workspaceId,
-        aoId,
-      );
+      .run(nextStatus, mEx, mIn, mTe, inh, ccp, notes, assessor, assessedAt, now, workspaceId, aoId);
+
+    if (resolved && rawAoId.trim() !== aoId) {
+      this.db
+        .prepare(
+          `INSERT INTO workspace_ao_assessments (
+             id, workspace_id, ao_id, scf_id, status, operational_flag, inherited, ccp_vendor_id,
+             method_examine, method_interview, method_test, findings_notes, assessor_name, assessed_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, 'normal', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(workspace_id, ao_id) DO UPDATE SET
+             status = excluded.status, inherited = excluded.inherited, ccp_vendor_id = excluded.ccp_vendor_id,
+             method_examine = excluded.method_examine, method_interview = excluded.method_interview,
+             method_test = excluded.method_test, findings_notes = excluded.findings_notes,
+             assessor_name = excluded.assessor_name, assessed_at = excluded.assessed_at, updated_at = excluded.updated_at`,
+        )
+        .run(
+          `wao_${crypto.randomUUID()}`,
+          workspaceId,
+          rawAoId.trim(),
+          resolved.scfId,
+          nextStatus,
+          inh,
+          ccp,
+          mEx,
+          mIn,
+          mTe,
+          notes,
+          assessor,
+          assessedAt,
+          now,
+        );
+    }
 
     // Reciprocal AO propagation when marked 'met'
     const reciprocalUpdated: string[] = [];
@@ -625,7 +723,7 @@ export class ErlAoService {
 
   linkAoEvidence(
     workspaceId: string,
-    aoId: string,
+    rawAoId: string,
     input: {
       evidenceVersionId?: string;
       title?: string;
@@ -637,10 +735,11 @@ export class ErlAoService {
     },
     user: AuthUser,
   ): Record<string, unknown> {
+    const aoId = this.resolveCanonicalAoId(rawAoId)?.aoId ?? rawAoId;
     const existing = this.db
       .prepare('SELECT ao_id, scf_id FROM workspace_ao_assessments WHERE workspace_id = ? AND ao_id = ?')
       .get(workspaceId, aoId) as { ao_id: string; scf_id: string } | undefined;
-    if (!existing) throw new Error(`Scoped AO ${aoId} not found in workspace`);
+    if (!existing) throw new Error(`Scoped AO ${rawAoId} not found in workspace`);
 
     let versionId = input.evidenceVersionId;
     let contentHash = '';

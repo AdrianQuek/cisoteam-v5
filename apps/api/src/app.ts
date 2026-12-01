@@ -944,7 +944,7 @@ export function createApp(config: AppConfig): AppContext {
   );
   app.use(
     '/api/workspaces',
-    createWorkspacesRouter({ workspaces, requireAuth, requirePerm, resolveWorkspace }),
+    createWorkspacesRouter({ workspaces, scrms, requireAuth, requirePerm, resolveWorkspace }),
   );
   app.use(
     '/api/grc/scf',

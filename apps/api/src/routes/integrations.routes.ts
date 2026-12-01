@@ -96,6 +96,63 @@ export function createIntegrationsRouter(deps: IntegrationsRouterDeps): Router {
     }
   });
 
+  router.post('/simulate-feed', requireAuth, resolveWorkspace, (req, res, next) => {
+    try {
+      const perms = req.authUser?.permissions ?? [];
+      if (!perms.includes('integrations:manage') && !perms.includes('blue:detections_manage')) {
+        res.status(403).json({ error: 'Permission denied: integrations:manage or blue:detections_manage required' });
+        return;
+      }
+      const requested = Array.isArray(req.body?.providers)
+        ? (req.body.providers as string[])
+        : [...SUPPORTED_INTEGRATION_PROVIDERS];
+      const existing = integrations.listIntegrations(req.workspaceId!) as Array<{ id: string; provider: string }>;
+      const results: Array<Record<string, unknown>> = [];
+      for (const rawProv of requested) {
+        const prov = rawProv.replace(/-/g, '_') as (typeof SUPPORTED_INTEGRATION_PROVIDERS)[number];
+        if (!SUPPORTED_INTEGRATION_PROVIDERS.includes(prov)) continue;
+        let conn = existing.find((c) => c.provider === prov);
+        if (!conn) {
+          conn = integrations.createIntegration(
+            req.workspaceId!,
+            { provider: prov, name: `Auto ${prov}`, status: 'active' },
+            req.authUser!,
+          ) as { id: string; provider: string };
+          existing.push(conn);
+        }
+        results.push(integrations.simulateFeed(req.workspaceId!, conn.id, 1, req.authUser!));
+      }
+      res.status(201).json({ simulatedProviders: results.length, results });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/:provider/ingest', requireAuth, requirePerm('integrations:manage'), resolveWorkspace, (req, res, next) => {
+    try {
+      const slug = String(req.params.provider).replace(/-/g, '_') as (typeof SUPPORTED_INTEGRATION_PROVIDERS)[number];
+      if (!SUPPORTED_INTEGRATION_PROVIDERS.includes(slug)) {
+        res.status(400).json({ error: `Unsupported integration provider: ${req.params.provider}` });
+        return;
+      }
+      const existing = integrations.listIntegrations(req.workspaceId!) as Array<{ id: string; provider: string }>;
+      let conn = existing.find((c) => c.provider === slug);
+      if (!conn) {
+        conn = integrations.createIntegration(
+          req.workspaceId!,
+          { provider: slug, name: `Auto ${slug}`, status: 'active' },
+          req.authUser!,
+        ) as { id: string; provider: string };
+      }
+      const payload = (req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+        ? req.body
+        : {}) as Record<string, unknown>;
+      res.status(201).json(integrations.ingestWebhook(req.workspaceId!, conn.id, payload, req.authUser!));
+    } catch (err) {
+      next(err);
+    }
+  });
+
   router.post('/:id/webhook', requireAuth, requirePerm('integrations:manage'), resolveWorkspace, (req, res, next) => {
     try {
       if (req.body !== undefined && (typeof req.body !== 'object' || req.body === null || Array.isArray(req.body))) {

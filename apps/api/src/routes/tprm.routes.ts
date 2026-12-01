@@ -10,18 +10,46 @@ export interface TprmRouterDeps {
   resolveWorkspace: (req: Request, res: Response, next: NextFunction) => void;
 }
 
+function normalizeVendorTier(raw?: string): 'tier_1_critical' | 'tier_2_important' | 'tier_3_low' | undefined {
+  if (!raw) return undefined;
+  const s = raw.trim().toLowerCase();
+  if (s === 'tier_1_critical' || s.includes('tier 1') || s.includes('critical')) return 'tier_1_critical';
+  if (s === 'tier_2_important' || s.includes('tier 2') || s.includes('important')) return 'tier_2_important';
+  if (s === 'tier_3_low' || s.includes('tier 3') || s.includes('low')) return 'tier_3_low';
+  return undefined;
+}
+
+function normalizeTprmTemplate(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  const s = raw.trim().toLowerCase();
+  if (s.includes('fundamental')) return 'core_fundamentals';
+  if (s.includes('ai-enabled') || s.includes('ai_enabled')) return 'core_ai_enabled_ops';
+  if (s.includes('ai model')) return 'core_ai_model_deploy';
+  return raw;
+}
+
 const CreateVendorSchema = z.object({
   name: z.string().min(1),
-  contactEmail: z.string().email(),
+  contactEmail: z.string().email().optional(),
+  vendorWorkspaceId: z.string().nullable().optional(),
+  workspaceId: z.string().nullable().optional(),
+  criticalityTier: z.string().optional(),
+  isCommonControlProvider: z.boolean().optional(),
+  dataClassification: z.string().optional(),
+  scrmTier: z.enum(['tier_1_strategic', 'tier_2_operational', 'tier_3_tactical']).optional(),
+  inherentRiskScore: z.number().min(0).max(100).optional(),
+  fourthPartyDependencies: z.array(z.string()).optional(),
+});
+
+const UpdateVendorSchema = z.object({
+  name: z.string().min(1).optional(),
+  contactEmail: z.string().email().optional(),
   vendorWorkspaceId: z.string().nullable().optional(),
   criticalityTier: VendorCriticalityTierSchema.optional(),
   isCommonControlProvider: z.boolean().optional(),
   dataClassification: z.string().optional(),
   scrmTier: z.enum(['tier_1_strategic', 'tier_2_operational', 'tier_3_tactical']).optional(),
   inherentRiskScore: z.number().min(0).max(100).optional(),
-});
-
-const UpdateVendorSchema = CreateVendorSchema.partial().extend({
   status: z.string().optional(),
   residualRiskScore: z.number().min(0).max(100).optional(),
 });
@@ -36,7 +64,9 @@ const AddDependencySchema = z.object({
 const CreateAssessmentSchema = z.object({
   vendorId: z.string().min(1),
   templateCode: z.string().optional(),
+  template: z.string().optional(),
   title: z.string().optional(),
+  dueDate: z.string().optional(),
   scfIds: z.array(z.string()).optional(),
 });
 
@@ -94,7 +124,35 @@ export function createTprmRouter(deps: TprmRouterDeps): Router {
   router.post('/tprm/vendors', requireAuth, requirePerm('tprm:write'), resolveWorkspace, (req, res, next) => {
     try {
       const parsed = CreateVendorSchema.parse(req.body);
-      res.status(201).json(tprm.createVendor(req.workspaceId!, parsed, req.authUser!));
+      const slug = parsed.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'vendor';
+      const created = tprm.createVendor(
+        req.workspaceId!,
+        {
+          name: parsed.name,
+          contactEmail: parsed.contactEmail ?? `security@${slug}.local`,
+          vendorWorkspaceId: parsed.vendorWorkspaceId ?? parsed.workspaceId ?? null,
+          criticalityTier: normalizeVendorTier(parsed.criticalityTier) ?? 'tier_2_important',
+          isCommonControlProvider: parsed.isCommonControlProvider,
+          dataClassification: parsed.dataClassification,
+          scrmTier: parsed.scrmTier,
+          inherentRiskScore: parsed.inherentRiskScore,
+        },
+        req.authUser!,
+      ) as Record<string, unknown>;
+
+      const vendorId = String(created.id);
+      if (parsed.fourthPartyDependencies && parsed.fourthPartyDependencies.length > 0) {
+        for (const depName of parsed.fourthPartyDependencies) {
+          if (!depName.trim()) continue;
+          tprm.addDependency(
+            req.workspaceId!,
+            vendorId,
+            { fourthPartyName: depName.trim(), serviceType: 'Upstream Cloud / Infrastructure', criticality: 'high' },
+            req.authUser!,
+          );
+        }
+      }
+      res.status(201).json(created);
     } catch (err) {
       next(err);
     }
@@ -185,7 +243,22 @@ export function createTprmRouter(deps: TprmRouterDeps): Router {
   router.post('/tprm/assessments', requireAuth, requirePerm('tprm:write'), resolveWorkspace, (req, res, next) => {
     try {
       const parsed = CreateAssessmentSchema.parse(req.body);
-      res.status(201).json(tprm.createAssessment(req.workspaceId!, parsed, req.authUser!));
+      const created = tprm.createAssessment(
+        req.workspaceId!,
+        {
+          vendorId: parsed.vendorId,
+          templateCode: normalizeTprmTemplate(parsed.templateCode ?? parsed.template),
+          title: parsed.title,
+          scfIds: parsed.scfIds,
+        },
+        req.authUser!,
+      ) as Record<string, unknown>;
+      const items = (created.items as unknown[] | undefined) ?? [];
+      res.status(201).json({
+        ...created,
+        controlCount: created.totalItems ?? items.length,
+        controls: items,
+      });
     } catch (err) {
       next(err);
     }
@@ -346,6 +419,81 @@ export function createTprmRouter(deps: TprmRouterDeps): Router {
             req.authUser!,
           ),
         );
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
+  router.post(
+    '/vendor-portal/assessments/:assessmentId/responses',
+    requireAuth,
+    requirePerm('tprm:vendor_portal'),
+    resolveWorkspace,
+    (req, res, next) => {
+      try {
+        const assessmentId = String(req.params.assessmentId);
+        const detail = tprm.getVendorPortalAssessment(req.workspaceId!, assessmentId) as {
+          items?: Array<{ id: string; scfId?: string; scf_id?: string }>;
+        };
+        const items = detail.items ?? [];
+        const responses = Array.isArray(req.body?.responses) ? (req.body.responses as Array<Record<string, unknown>>) : [];
+        let updatedCount = 0;
+
+        for (const r of responses) {
+          const scfId = String(r.scfId || r.scf_id || '');
+          const match = items.find((i) => i.scfId === scfId || i.scf_id === scfId) ?? items[0];
+          if (!match) continue;
+          const rawStatus = String(r.status || r.responseStatus || 'met').toLowerCase();
+          const responseStatus: 'met' | 'partial' | 'not_met' | 'not_applicable' =
+            rawStatus === 'implemented' || rawStatus === 'met'
+              ? 'met'
+              : rawStatus === 'partial'
+                ? 'partial'
+                : rawStatus === 'not_applicable'
+                  ? 'not_applicable'
+                  : 'not_met';
+          tprm.submitVendorResponse(
+            req.workspaceId!,
+            assessmentId,
+            match.id,
+            { responseStatus, responseText: String(r.narrative || r.responseText || '') },
+            req.authUser!,
+          );
+          updatedCount += 1;
+        }
+
+        const artifacts = Array.isArray(req.body?.evidenceArtifacts)
+          ? (req.body.evidenceArtifacts as Array<Record<string, unknown>>)
+          : [];
+        for (const a of artifacts) {
+          const target = items[0];
+          if (!target) break;
+          tprm.uploadVendorEvidence(
+            req.workspaceId!,
+            assessmentId,
+            target.id,
+            {
+              title: String(a.title || 'Vendor Evidence Artifact'),
+              summary: String(a.erlId || ''),
+              content: { erlId: a.erlId ?? null, content: a.content ?? '' },
+            },
+            req.authUser!,
+          );
+        }
+
+        let attestation: Record<string, unknown> | null = null;
+        if (req.body?.submitAttestation) {
+          attestation = tprm.submitVendorAttestation(req.workspaceId!, assessmentId, req.authUser!);
+        }
+
+        res.status(200).json({
+          assessmentId,
+          updatedCount,
+          evidenceCount: artifacts.length,
+          attested: Boolean(attestation),
+          attestation,
+        });
       } catch (err) {
         next(err);
       }

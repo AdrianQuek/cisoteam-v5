@@ -1340,7 +1340,7 @@ export class ScrmsService {
          FROM scf_controls_v5 c
          ${joinClause}
          ${where}
-         ORDER BY c.scf_id ASC
+         ORDER BY (m.assessed_at IS NULL) ASC, m.assessed_at DESC, c.scf_id ASC
          LIMIT ? OFFSET ?`,
       )
       .all(...bindings, limit, offset) as Array<Record<string, unknown>>;

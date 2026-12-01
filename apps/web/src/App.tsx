@@ -17,6 +17,23 @@ import { AdminUsersPage, AdminAuditPage, AdminFrameworksPage, AboutPage } from '
 import { PractitionerPortalPage } from './pages/portals/PractitionerPortalPage';
 import { VendorPortalPage } from './pages/portals/VendorPortalPage';
 import { AssessorPortalPage } from './pages/portals/AssessorPortalPage';
+import { ScrmsPage } from './pages/scrms/ScrmsPage';
+import { AssessmentsPage } from './pages/assessments/AssessmentsPage';
+import { PoliciesPage } from './pages/policies/PoliciesPage';
+import { ErlPage } from './pages/erl/ErlPage';
+import { AuditsPage } from './pages/audits/AuditsPage';
+import { TprmPage } from './pages/tprm/TprmPage';
+import { ScfCapPage } from './pages/scf-cap/ScfCapPage';
+import { IntegrationsPage } from './pages/integrations/IntegrationsPage';
+import { ReportsPage } from './pages/reports/ReportsPage';
+import {
+  ScfPolicyMapperPage,
+  CmmcPolicyMapperPage,
+  CmmcTriagePage,
+  CmmcL1Page,
+  AuditGremlinPage,
+  OscalHubPage,
+} from './pages/labs/LabsPages';
 
 const THREE_PAO_ROLES = new Set(['3pao_lead_assessor', '3pao_assessor', '3pao_qc_reviewer']);
 const THREE_PAO_ALLOWED_PREFIXES = ['/assessor-portal', '/controls', '/audits', '/erl', '/scf-cap', '/about'];
@@ -84,10 +101,19 @@ export const App: React.FC = () => (
         <Route path="/assessor-portal" element={<Protected><AssessorPortalPage /></Protected>} />
         <Route path="/assessor-portal/*" element={<Protected><AssessorPortalPage /></Protected>} />
 
-        {/* CISOTeam GRC Core */}
+        {/* CISOTeam GRC Core + SCF Connect v5.0 Workbenches */}
         <Route path="/dashboard" element={<Protected><DashboardPage /></Protected>} />
+        <Route path="/scrms" element={<Protected><ScrmsPage /></Protected>} />
         <Route path="/controls" element={<Protected><ControlsPage /></Protected>} />
         <Route path="/controls/:id" element={<Protected><ControlsPage /></Protected>} />
+        <Route path="/assessments" element={<Protected><AssessmentsPage /></Protected>} />
+        <Route path="/policies" element={<Protected><PoliciesPage /></Protected>} />
+        <Route path="/erl" element={<Protected><ErlPage /></Protected>} />
+        <Route path="/audits" element={<Protected><AuditsPage /></Protected>} />
+        <Route path="/tprm" element={<Protected><TprmPage /></Protected>} />
+        <Route path="/scf-cap" element={<Protected><ScfCapPage /></Protected>} />
+        <Route path="/integrations" element={<Protected><IntegrationsPage /></Protected>} />
+        <Route path="/reports" element={<Protected><ReportsPage /></Protected>} />
         <Route path="/graph" element={<Protected><ControlAtlasPage /></Protected>} />
         <Route path="/risks" element={<Protected><RisksPage /></Protected>} />
         <Route path="/assets" element={<Protected><AssetsPage /></Protected>} />
@@ -96,6 +122,14 @@ export const App: React.FC = () => (
         <Route path="/incidents/:id" element={<Protected><IncidentsPage /></Protected>} />
         <Route path="/agents" element={<Protected><AgentsPage /></Protected>} />
         <Route path="/agents/:id" element={<Protected><AssistantPage /></Protected>} />
+
+        {/* SCF Connect Labs Suite (6 Apps) */}
+        <Route path="/labs/scf-policy-mapper" element={<Protected><ScfPolicyMapperPage /></Protected>} />
+        <Route path="/labs/cmmc-policy-mapper" element={<Protected><CmmcPolicyMapperPage /></Protected>} />
+        <Route path="/labs/cmmc-triage" element={<Protected><CmmcTriagePage /></Protected>} />
+        <Route path="/labs/cmmc-l1" element={<Protected><CmmcL1Page /></Protected>} />
+        <Route path="/labs/audit-gremlin" element={<Protected><AuditGremlinPage /></Protected>} />
+        <Route path="/labs/oscal" element={<Protected><OscalHubPage /></Protected>} />
 
         {/* SPECTRABlue */}
         <Route path="/blue" element={<Protected><BlueWorkspacePage /></Protected>} />

@@ -11,13 +11,15 @@ export interface PoliciesRouterDeps {
 }
 
 const BulkAdoptSchema = z.object({
-  bundleCode: PolicyBundleCodeSchema,
+  bundleCode: PolicyBundleCodeSchema.optional(),
+  bundleId: z.string().min(1).optional(),
 });
 
 const OverridePolicySchema = z.object({
   title: z.string().min(1).optional(),
   contentMarkdown: z.string().min(1),
   mappedScfIds: z.array(z.string()).optional(),
+  rationale: z.string().optional(),
 });
 
 const ImportPolicySchema = z.object({
@@ -26,8 +28,10 @@ const ImportPolicySchema = z.object({
   docType: z.string().optional(),
   format: z.enum(['md', 'docx']),
   contentText: z.string().optional(),
+  content: z.string().optional(),
   fileBase64: z.string().optional(),
   mappedScfIds: z.array(z.string()).optional(),
+  scfId: z.string().optional(),
 });
 
 export function createPoliciesRouter(deps: PoliciesRouterDeps): Router {
@@ -56,7 +60,19 @@ export function createPoliciesRouter(deps: PoliciesRouterDeps): Router {
   router.post('/bulk-adopt', requireAuth, requirePerm('policies:write'), resolveWorkspace, (req, res, next) => {
     try {
       const parsed = BulkAdoptSchema.parse(req.body);
-      res.status(201).json(policies.bulkAdoptBundle(req.workspaceId!, parsed.bundleCode, req.authUser!));
+      let resolvedCode = parsed.bundleCode;
+      if (!resolvedCode && parsed.bundleId) {
+        const bundles = policies.listBundles() as Array<{ id: string; code: string }>;
+        const found = bundles.find((b) => b.id === parsed.bundleId || b.code === parsed.bundleId);
+        resolvedCode = found?.code as typeof parsed.bundleCode;
+      }
+      if (!resolvedCode) {
+        res.status(400).json({ error: 'bundleCode or valid bundleId is required' });
+        return;
+      }
+      const out = policies.bulkAdoptBundle(req.workspaceId!, resolvedCode, req.authUser!);
+      const wsPolicies = policies.listWorkspacePolicies(req.workspaceId!);
+      res.status(201).json({ ...out, items: wsPolicies, policies: wsPolicies });
     } catch (err) {
       next(err);
     }
@@ -65,7 +81,20 @@ export function createPoliciesRouter(deps: PoliciesRouterDeps): Router {
   router.post('/import', requireAuth, requirePerm('policies:write'), resolveWorkspace, async (req, res, next) => {
     try {
       const parsed = ImportPolicySchema.parse(req.body);
-      const imported = await policies.importPolicy(req.workspaceId!, parsed, req.authUser!);
+      const mappedScfIds = parsed.mappedScfIds ?? (parsed.scfId ? [parsed.scfId] : undefined);
+      const imported = await policies.importPolicy(
+        req.workspaceId!,
+        {
+          title: parsed.title,
+          policyCode: parsed.policyCode,
+          docType: parsed.docType,
+          format: parsed.format,
+          contentText: parsed.contentText ?? parsed.content,
+          fileBase64: parsed.fileBase64,
+          mappedScfIds,
+        },
+        req.authUser!,
+      );
       res.status(201).json(imported);
     } catch (err) {
       next(err);

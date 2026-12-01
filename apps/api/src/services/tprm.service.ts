@@ -971,10 +971,38 @@ export class TprmService {
       };
     });
 
+    const vendorRows = this.db
+      .prepare(
+        `SELECT v.id, v.name, v.criticality_tier, v.status,
+                COUNT(a.id) AS assessment_count,
+                MAX(a.score_percent) AS latest_score_pct,
+                MAX(a.status) AS latest_assessment_status
+         FROM vendors v
+         LEFT JOIN vendor_assessments a ON a.vendor_id = v.id
+         WHERE v.workspace_id = ?
+         GROUP BY v.id
+         ORDER BY v.created_at DESC`,
+      )
+      .all(workspaceId) as Array<Record<string, unknown>>;
+
+    const vendors = vendorRows.map((v) => ({
+      id: String(v.id),
+      name: String(v.name),
+      criticalityTier: String(v.criticality_tier),
+      status: String(v.status),
+      assessmentCount: Number(v.assessment_count ?? 0),
+      latestScorePct: Number(v.latest_score_pct ?? 0),
+      latestAssessmentStatus: v.latest_assessment_status ? String(v.latest_assessment_status) : null,
+    }));
+    const assessedVendors = vendors.filter((v) => v.assessmentCount > 0).length;
+
     return {
       workspaceId,
+      assessedVendors,
+      vendors,
       summary: {
         totalVendors: Number(vendorStats?.total_vendors ?? 0),
+        assessedVendors,
         tier1Critical: Number(vendorStats?.tier1_vendors ?? 0),
         tier2Important: Number(vendorStats?.tier2_vendors ?? 0),
         tier3Low: Number(vendorStats?.tier3_vendors ?? 0),

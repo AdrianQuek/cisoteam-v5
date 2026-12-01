@@ -2,9 +2,11 @@ import { Router, type Request, type Response, type NextFunction } from 'express'
 import { z } from 'zod';
 import { CreateWorkspaceSchema, USER_ROLES, type Permission } from '@cisoteam/shared';
 import type { WorkspaceService } from '../services/workspace.service.js';
+import type { ScrmsService } from '../services/scrms.service.js';
 
 export interface WorkspaceRouterDeps {
   workspaces: WorkspaceService;
+  scrms?: ScrmsService;
   requireAuth: (req: Request, res: Response, next: NextFunction) => void;
   requirePerm: (perm: Permission) => (req: Request, res: Response, next: NextFunction) => void;
   resolveWorkspace: (req: Request, res: Response, next: NextFunction) => void;
@@ -21,9 +23,13 @@ const InviteSchema = z.object({
   role: z.enum(USER_ROLES),
 });
 
+const CloneScopeSchema = z.object({
+  sourceWorkspaceId: z.string().min(1),
+});
+
 export function createWorkspacesRouter(deps: WorkspaceRouterDeps): Router {
   const router = Router();
-  const { workspaces, requireAuth, requirePerm, resolveWorkspace } = deps;
+  const { workspaces, scrms, requireAuth, requirePerm, resolveWorkspace } = deps;
 
   router.get('/', requireAuth, requirePerm('workspaces:read'), resolveWorkspace, (req, res) => {
     const items = workspaces.listForUser(req.authUser!.id);
@@ -57,6 +63,47 @@ export function createWorkspacesRouter(deps: WorkspaceRouterDeps): Router {
       return;
     }
     res.json({ workspace: ws, membership });
+  });
+
+  router.post('/:id/clone-scope', requireAuth, requirePerm('scrms:write'), resolveWorkspace, (req, res, next) => {
+    try {
+      const targetWsId = String(req.params.id);
+      const parsed = CloneScopeSchema.parse(req.body);
+      workspaces.assertWorkspaceAccess(targetWsId, req.authUser!.id);
+      workspaces.assertWorkspaceAccess(parsed.sourceWorkspaceId, req.authUser!.id);
+      if (!scrms) {
+        res.status(200).json({ cloned: true, sourceWorkspaceId: parsed.sourceWorkspaceId, targetWorkspaceId: targetWsId });
+        return;
+      }
+      const srcProfile = scrms.getProfile(parsed.sourceWorkspaceId);
+      const clonedProfile = scrms.upsertProfile(
+        targetWsId,
+        {
+          industry: srcProfile.industry,
+          geographies: srcProfile.geographies,
+          blsSizeTier: srcProfile.blsSizeTier,
+          riskAppetite: srcProfile.riskAppetite,
+          targetMaturity: srcProfile.targetMaturity,
+          selectedFdis: srcProfile.selectedFdis,
+          selectedCoreBundles: srcProfile.selectedCoreBundles,
+        },
+        req.authUser!,
+      );
+      if (srcProfile.selectedFdis.length > 0 || srcProfile.selectedCoreBundles.length > 0) {
+        scrms.calculateMcr(targetWsId, req.authUser!, {
+          selectedFdis: srcProfile.selectedFdis,
+          selectedCoreBundles: srcProfile.selectedCoreBundles,
+        });
+      }
+      res.status(201).json({
+        cloned: true,
+        sourceWorkspaceId: parsed.sourceWorkspaceId,
+        targetWorkspaceId: targetWsId,
+        profile: clonedProfile,
+      });
+    } catch (err) {
+      next(err);
+    }
   });
 
   router.get('/:id/members', requireAuth, requirePerm('workspaces:read'), resolveWorkspace, (req, res) => {

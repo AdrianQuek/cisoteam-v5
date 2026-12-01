@@ -31,12 +31,36 @@ export class SpectraBindingService {
     private evidence: EvidenceService,
   ) {}
 
+  resolveCanonicalAoId(rawAoId?: string): string | undefined {
+    const clean = rawAoId?.trim();
+    if (!clean) return undefined;
+    const direct = this.db
+      .prepare('SELECT ao_id FROM scf_assessment_objectives WHERE ao_id = ?')
+      .get(clean) as { ao_id: string } | undefined;
+    if (direct) return direct.ao_id;
+    const m = clean.match(/^([A-Z]+-\d+(?:\.\d+)?)\.(\d+)$/);
+    if (m) {
+      const scfBase = m[1];
+      const ord = Number(m[2]);
+      const padded = `${scfBase}_A${String(ord).padStart(2, '0')}`;
+      const alt = this.db
+        .prepare('SELECT ao_id FROM scf_assessment_objectives WHERE ao_id = ?')
+        .get(padded) as { ao_id: string } | undefined;
+      if (alt) return alt.ao_id;
+      const allForScf = this.db
+        .prepare('SELECT ao_id FROM scf_assessment_objectives WHERE scf_id = ? ORDER BY ao_id ASC')
+        .all(scfBase) as Array<{ ao_id: string }>;
+      if (allForScf.length > 0) return (allForScf[Math.max(0, ord - 1)] ?? allForScf[0]).ao_id;
+    }
+    return clean;
+  }
+
   /**
    * Authoritatively validate scfId against `scf_controls_v5` and optional aoId against `scf_assessment_objectives`.
    */
-  private assertValidScfAndAo(scfId?: string, aoId?: string): void {
+  private assertValidScfAndAo(scfId?: string, aoId?: string): string | undefined {
     const cleanScfId = scfId?.trim();
-    const cleanAoId = aoId?.trim();
+    const cleanAoId = this.resolveCanonicalAoId(aoId);
 
     if (cleanScfId) {
       const ctrl = this.db
@@ -52,12 +76,13 @@ export class SpectraBindingService {
         .prepare('SELECT ao_id, scf_id FROM scf_assessment_objectives WHERE ao_id = ?')
         .get(cleanAoId) as { ao_id: string; scf_id: string } | undefined;
       if (!ao) {
-        throw new Error(`Assessment Objective ${cleanAoId} not found in authoritative SCF 2026.3 catalog`);
+        throw new Error(`Assessment Objective ${aoId} not found in authoritative SCF 2026.3 catalog`);
       }
       if (cleanScfId && ao.scf_id !== cleanScfId) {
         throw new Error(`Assessment Objective ${cleanAoId} does not belong to SCF control ${cleanScfId}`);
       }
     }
+    return cleanAoId;
   }
 
   listBindings(
@@ -116,7 +141,7 @@ export class SpectraBindingService {
     },
     user: AuthUser,
   ): Record<string, unknown> {
-    this.assertValidScfAndAo(input.scfId, input.aoId);
+    const resolvedAoId = this.assertValidScfAndAo(input.scfId, input.aoId);
 
     const id = `sbnd_${crypto.randomUUID()}`;
     const now = new Date().toISOString();
@@ -134,7 +159,7 @@ export class SpectraBindingService {
         input.spectraEntityType,
         input.spectraEntityId,
         input.scfId,
-        input.aoId ?? '',
+        resolvedAoId ?? '',
         user.id,
         now,
       );
@@ -265,6 +290,9 @@ export class SpectraBindingService {
     flaggedAos: Array<{ workspaceId: string; aoId: string; scfId: string; operationalFlag: string; preservedStatus: string }>;
     evidenceVersionId: string | null;
     createdClaims: Array<{ claimId: string; decisionId: string; scfId: string; label: string; humanDecision: string }>;
+    candidateClaims?: Array<{ claimId: string; decisionId: string; scfId: string; label: string; humanDecision: string }>;
+    candidateClaim?: { claimId: string; decisionId: string; scfId: string; label: string; humanDecision: string } | null;
+    candidateClaimId?: string | null;
     remediationId: string | null;
   } {
     // Validate any explicitly provided scfId / aoId against authoritative SCF 2026.3 catalog BEFORE any DB writes
@@ -280,8 +308,13 @@ export class SpectraBindingService {
 
     const matchClauses: string[] = [];
     if (event.spectraEntityId) {
-      matchClauses.push('(spectra_module = ? AND spectra_entity_id = ?)');
-      bindings.push(event.spectraModule, event.spectraEntityId);
+      if (event.spectraModule === 'purple' || event.eventKind === 'retest_passed') {
+        matchClauses.push('(spectra_entity_id = ?)');
+        bindings.push(event.spectraEntityId);
+      } else {
+        matchClauses.push('(spectra_module = ? AND spectra_entity_id = ?)');
+        bindings.push(event.spectraModule, event.spectraEntityId);
+      }
     }
     if (event.scfId) {
       matchClauses.push('(scf_id = ?)');
@@ -377,10 +410,15 @@ export class SpectraBindingService {
         scfId: target.scfId,
       });
 
+      const canonicalTargetAo = target.aoId ? this.resolveCanonicalAoId(target.aoId) : undefined;
       const aoRows = target.aoId
         ? (this.db
-            .prepare('SELECT ao_id, scf_id, status, findings_notes FROM workspace_ao_assessments WHERE workspace_id = ? AND ao_id = ?')
-            .all(target.workspaceId, target.aoId) as Array<Record<string, unknown>>)
+            .prepare(
+              `SELECT ao_id, scf_id, status, findings_notes
+               FROM workspace_ao_assessments
+               WHERE workspace_id = ? AND (ao_id = ? OR ao_id = ? OR scf_id = ?)`,
+            )
+            .all(target.workspaceId, target.aoId, canonicalTargetAo ?? target.aoId, target.scfId) as Array<Record<string, unknown>>)
         : (this.db
             .prepare('SELECT ao_id, scf_id, status, findings_notes FROM workspace_ao_assessments WHERE workspace_id = ? AND scf_id = ?')
             .all(target.workspaceId, target.scfId) as Array<Record<string, unknown>>);
@@ -404,11 +442,11 @@ export class SpectraBindingService {
             )
             .run(targetFlag, updatedNotes, now, target.workspaceId, String(ao.ao_id));
         } else {
-          // On retest_passed, append recovery candidate note without silently overwriting human status
+          // On retest_passed, recover operational_flag to 'normal' without silently overwriting human-attested status
           this.db
             .prepare(
               `UPDATE workspace_ao_assessments
-               SET findings_notes = ?, updated_at = ?
+               SET operational_flag = 'normal', findings_notes = ?, updated_at = ?
                WHERE workspace_id = ? AND ao_id = ?`,
             )
             .run(updatedNotes, now, target.workspaceId, String(ao.ao_id));
@@ -547,6 +585,9 @@ export class SpectraBindingService {
       flaggedAos,
       evidenceVersionId: evRev.versionId,
       createdClaims,
+      candidateClaims: createdClaims,
+      candidateClaim: createdClaims[0] ?? null,
+      candidateClaimId: createdClaims[0]?.claimId ?? null,
       remediationId,
     };
   }
