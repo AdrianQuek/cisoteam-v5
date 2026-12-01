@@ -433,7 +433,7 @@ export class GrcService {
       const doFetch = options?.fetcher ?? fetch;
       const headers: Record<string, string> = {
         Accept: 'application/vnd.github+json',
-        'User-Agent': 'CISOTeam-v4.0-ReleaseChecker',
+        'User-Agent': 'CISOTeam-v5.0-ReleaseChecker',
       };
       if (this.scfCheckCache.etag) {
         headers['If-None-Match'] = this.scfCheckCache.etag;
