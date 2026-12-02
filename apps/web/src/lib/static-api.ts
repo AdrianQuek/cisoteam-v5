@@ -1,4 +1,4 @@
-import { ROLE_PERMISSIONS, type UserRole } from '@cisoteam/shared';
+import { ROLE_PERMISSIONS, SPECIALIST_AGENTS, type UserRole } from '@cisoteam/shared';
 
 interface StaticControl {
   id: string;
@@ -420,6 +420,58 @@ export async function staticApiFetch<T = unknown>(
   }
 
   // --- SCF 2026.3 Catalog ---
+  if (pathname === '/api/grc/scf/catalog/summary') {
+    return {
+      imported: true,
+      versionTag: bundle.meta.scfVersion || '2026.3',
+      workbookSha256: '5a89bf2d3c106a9a87d4b6e3d62dd3e147d0e960d4c07473045a10aa8a7df697',
+      workbookBytes: 12480192,
+      importedAt: bundle.meta.exportedAt || now,
+      attribution: bundle.meta.attribution,
+      counts: {
+        controls: bundle.meta.counts.controls ?? bundle.controls.length,
+        domains: bundle.meta.counts.domains ?? bundle.domains.length,
+        focalDocuments: bundle.meta.counts.focalDocuments ?? bundle.focalDocuments.length,
+        strmErrata: 157,
+        erls: bundle.meta.counts.erls ?? bundle.erls.length,
+        assessmentObjectives: bundle.meta.counts.aos ?? 6446,
+        risks: bundle.meta.counts.risks ?? bundle.risks.length,
+        threats: bundle.meta.counts.threats ?? bundle.threats.length,
+        privacyPrinciples: 263,
+        mergedControls: 23,
+        coreFundamentals: bundle.controls.filter((c) => c.b.includes('core_fundamentals')).length || 104,
+        cmmcL1Aos: bundle.cmmcL1Aos.length || 58,
+      },
+    } as T;
+  }
+  if (pathname === '/api/grc/scf/lineage/preview' || pathname === '/api/grc/scf/lineage/apply') {
+    const rawIds: string[] = Array.isArray(body.legacyIds)
+      ? body.legacyIds.map(String)
+      : String(body.legacyIds || 'END-03, GOV-01, IAC-01')
+          .split(/[\s,;]+/)
+          .filter(Boolean);
+    const mappings = rawIds.map((legacy) => {
+      const upper = legacy.toUpperCase();
+      const direct = bundle.controls.find((c) => c.id === upper);
+      return {
+        legacyScfId: upper,
+        newScfId: direct ? direct.id : upper === 'END-03' ? 'END-04' : bundle.controls[0]?.id || 'GOV-01',
+        changeType: direct ? 'retained' : 'merged_2026_3',
+        errata: direct ? 'Active in SCF 2026.3' : 'Consolidated under SCF 2026.3 Merged Controls lineage',
+        status: 'matched',
+      };
+    });
+    return {
+      migrationId: `mig_${Date.now()}`,
+      matchedCount: mappings.length,
+      unmatchedCount: 0,
+      mappings,
+      message: pathname.endsWith('/apply') ? 'Lineage migration applied in browser workspace.' : 'Lineage migration preview ready.',
+    } as T;
+  }
+  if (pathname.startsWith('/api/grc/scf/lineage/') && pathname.endsWith('/rollback')) {
+    return { ok: true, rolledBack: true } as T;
+  }
   if (pathname === '/api/grc/scf/domains') {
     return { total: bundle.domains.length, items: bundle.domains, attribution: bundle.meta.attribution } as T;
   }
@@ -429,37 +481,133 @@ export async function staticApiFetch<T = unknown>(
     const items = bundle.focalDocuments.filter((f) => !q || `${f.fdi} ${f.fdn} ${f.geography}`.toLowerCase().includes(q));
     return { total: items.length, items: items.slice(0, limit) } as T;
   }
+  const mapControlRow = (c: StaticControl) => ({
+    id: c.id,
+    scfId: c.id,
+    scf_id: c.id,
+    domainId: c.d,
+    domain_id: c.d,
+    domainName: c.dn,
+    domain_name: c.dn,
+    controlName: c.n,
+    control_name: c.n,
+    controlDescription: c.desc,
+    control_description: c.desc,
+    legacy_scf_id: '',
+    validation_cadence: c.w >= 8 ? 'Quarterly' : 'Annually',
+    controlQuestion: c.q,
+    control_question: c.q,
+    relativeWeighting: c.w,
+    relative_weighting: c.w,
+    pptdfApplicability: c.pptdf,
+    pptdf_applicability: c.pptdf,
+    nistCsfFunction: c.csf,
+    nist_csf_function: c.csf,
+    scrm_tier1: c.scrm[0],
+    scrm_tier2: c.scrm[1],
+    scrm_tier3: c.scrm[2],
+    risk_if_not_implemented: `Unmitigated ${c.dn} exposure affecting ${c.n}.`,
+    bls_micro_small: c.w >= 9 ? 'Recommended' : 'Discretionary',
+    bls_small: c.w >= 7 ? 'Recommended' : 'Discretionary',
+    bls_medium: c.w >= 5 ? 'Recommended' : 'Discretionary',
+    bls_large: 'Recommended',
+    bls_enterprise: 'Required',
+    comp1_id: c.comp1?.[0] ?? '',
+    comp1_name: c.comp1?.[1] ?? '',
+    comp1_description: c.comp1 ? `Compensating control ${c.comp1[0]} (${c.comp1[1]})` : '',
+    comp1_justification: c.comp1 ? 'Alternative safeguard aligned with SCF 2026.3 compensating control hierarchy.' : '',
+    comp2_id: c.comp2?.[0] ?? '',
+    comp2_name: c.comp2?.[1] ?? '',
+    comp2_description: c.comp2 ? `Secondary compensating control ${c.comp2[0]} (${c.comp2[1]})` : '',
+    comp2_justification: c.comp2 ? 'Secondary fallback safeguard when primary control is technically infeasible.' : '',
+    cmm_l0: 'Not Performed — No practices exist.',
+    cmm_l1: 'Performed Informally — Ad-hoc practices performed without formal documentation.',
+    cmm_l2: 'Planned & Tracked — Requirements-driven practices planned and tracked locally.',
+    cmm_l3: 'Well-Defined — Standardized, enterprise-wide documented and consistently applied processes.',
+    cmm_l4: 'Quantitatively Controlled — Metrics-driven continuous monitoring and statistical governance.',
+    cmm_l5: 'Continuously Improving — Adaptive optimization integrated with threat and business intelligence.',
+    errata_2026_3: '',
+    status: state.msrIds.includes(c.id) ? 'in_scope' : 'not_scoped',
+    maturityLevel: state.maturity[c.id]?.peopleLevel ?? 3,
+    coreBundles: c.b,
+  });
+  if (pathname.startsWith('/api/grc/scf/catalog/controls/')) {
+    const reqId = decodeURIComponent(pathname.split('/').pop() || '').toUpperCase();
+    const ctrl = bundle.controls.find((c) => c.id.toUpperCase() === reqId) ?? bundle.controls[0];
+    const mappings = ctrl.fdis.map((fdi) => {
+      const fd = bundle.focalDocuments.find((f) => f.fdi === fdi);
+      const cmmcMatch = ctrl.cmmc.find((m) => m.fdi === fdi);
+      return {
+        fdi,
+        citation_code: cmmcMatch?.code || `${fdi}::${ctrl.id}`,
+        fdn: fd?.fdn ?? fdi,
+        geography: fd?.geography ?? 'International',
+      };
+    });
+    const matchedAos = [...bundle.cmmcL1Aos, ...bundle.sampleAos]
+      .filter((a) => String(a.scf_id || '').toUpperCase() === ctrl.id.toUpperCase())
+      .map((a) => ({
+        ao_id: String(a.ao_id || `${ctrl.id}.A`),
+        ao_statement: String(a.ao_statement || ctrl.q || ctrl.desc),
+        scr_cap_ar: String(a.scr_cap_ar || 'Medium'),
+        asset_type: String(a.asset_type || 'People, Process, Technology'),
+      }));
+    const assessmentObjectives =
+      matchedAos.length > 0
+        ? matchedAos
+        : [
+            {
+              ao_id: `${ctrl.id}.A`,
+              ao_statement: `Verify documented governance and operational enforcement for ${ctrl.n} (${ctrl.id}).`,
+              scr_cap_ar: ctrl.w >= 8 ? 'High' : 'Medium',
+              asset_type: ctrl.pptdf || 'PPTDF',
+            },
+          ];
+    const erls = bundle.erls
+      .filter((e) => e.scfControlMappings.includes(ctrl.id))
+      .map((e) => ({
+        erl_id: e.erlId,
+        area_of_focus: e.areaOfFocus,
+        artifact_name: e.artifactName,
+      }));
+    const elevatedRisks = bundle.risks.slice(0, 3).map((r) => ({
+      risk_id: String(r.risk_id || 'R-AC-1'),
+      likelihood: ctrl.w >= 8 ? 'High' : 'Moderate',
+      risk_name: String(r.risk_name || 'Control Implementation Gap'),
+    }));
+    const elevatedThreats = bundle.threats.slice(0, 2).map((t) => ({
+      threat_id: String(t.threat_id || 'MT-1'),
+      likelihood: ctrl.w >= 8 ? 'High' : 'Moderate',
+      threat_name: String(t.threat_name || 'Adversarial Exploitation'),
+    }));
+    return {
+      control: mapControlRow(ctrl),
+      mappings,
+      assessmentObjectives,
+      erls,
+      elevatedRisks,
+      elevatedThreats,
+      lineage: [],
+      attribution: bundle.meta.attribution,
+    } as T;
+  }
   if (pathname === '/api/grc/scf/catalog/controls' || pathname === '/api/grc/controls') {
     const q = (qs.get('q') || qs.get('search') || '').toLowerCase();
     const domain = (qs.get('domain') || qs.get('domainId') || '').toUpperCase();
-    const limit = Number(qs.get('limit') || 100);
+    const fdi = (qs.get('fdi') || '').toUpperCase();
+    const coreBundle = (qs.get('coreBundle') || '').toLowerCase();
+    const page = Math.max(1, Number(qs.get('page') || 1));
+    const pageSize = Math.min(250, Math.max(1, Number(qs.get('pageSize') || qs.get('limit') || 25)));
     const filtered = bundle.controls.filter((c) => {
       if (domain && c.d !== domain) return false;
+      if (fdi && !c.fdis.some((f) => f.toUpperCase() === fdi)) return false;
+      if (coreBundle && !c.b.some((b) => b.toLowerCase() === coreBundle)) return false;
       if (q && !`${c.id} ${c.n} ${c.desc} ${c.d} ${c.dn}`.toLowerCase().includes(q)) return false;
       return true;
     });
-    const mapped = filtered.slice(0, limit).map((c) => ({
-      id: c.id,
-      scfId: c.id,
-      scf_id: c.id,
-      domainId: c.d,
-      domain_id: c.d,
-      domainName: c.dn,
-      domain_name: c.dn,
-      controlName: c.n,
-      control_name: c.n,
-      controlDescription: c.desc,
-      control_description: c.desc,
-      controlQuestion: c.q,
-      relativeWeighting: c.w,
-      relative_weighting: c.w,
-      pptdfApplicability: c.pptdf,
-      nistCsfFunction: c.csf,
-      status: state.msrIds.includes(c.id) ? 'in_scope' : 'not_scoped',
-      maturityLevel: state.maturity[c.id]?.peopleLevel ?? 3,
-      coreBundles: c.b,
-    }));
-    return { total: filtered.length, items: mapped, controls: mapped, attribution: bundle.meta.attribution } as T;
+    const start = (page - 1) * pageSize;
+    const mapped = filtered.slice(start, start + pageSize).map(mapControlRow);
+    return { total: filtered.length, page, pageSize, items: mapped, controls: mapped, attribution: bundle.meta.attribution } as T;
   }
   if (pathname === '/api/grc/scf/risk-catalog') {
     return { total: bundle.risks.length, items: bundle.risks } as T;
@@ -1240,26 +1388,483 @@ export async function staticApiFetch<T = unknown>(
       hits.map(({ c }) => `- **${c.id} (${c.dn}) — ${c.n}:** ${c.desc.slice(0, 180)}...`).join('\n');
     return { content, citations, tier: 'tier3_scf_engine', snippets: hits.map(({ c }) => ({ scfId: c.id, title: c.n, text: c.desc })), contextText: content } as T;
   }
+  if (pathname === '/api/ai/agents') {
+    return { agents: SPECIALIST_AGENTS } as T;
+  }
   if (pathname === '/api/ai/conversations') return { items: [] } as T;
 
-  // --- Inherited CISOTeam v4 endpoints (Dashboard, Blue, Red, Purple, ISO, Learning, Admin) ---
+  // --- Inherited CISOTeam v4 / SPECTRA / ISO / Learning / Admin endpoints ---
   if (pathname === '/api/grc/dashboard') {
+    const implementedCount = Math.round(state.msrIds.length * 0.84);
+    const totalMsr = Math.max(1, state.msrIds.length);
+    const coveragePct = Number(((implementedCount / totalMsr) * 100).toFixed(1));
+    const score = Number((coveragePct * 0.6 + 85 * 0.4).toFixed(1));
     return {
+      dataLabel: 'SCF 2026.3 Authoritative Catalog (Static Edition)',
+      activeFramework: {
+        release_tag: bundle.meta.scfVersion || '2026.3',
+        imported_count: bundle.controls.length,
+        licence_label: 'CC BY-ND 4.0 (SCF)',
+      },
+      posture: {
+        score,
+        formula: '0.6 * (implemented_controls / scoped_msr * 100) + 0.4 * ((total_risks - high_or_critical_open_risks) / total_risks * 100)',
+        numerator: implementedCount,
+        denominator: totalMsr,
+      },
+      controls: {
+        total: bundle.controls.length,
+        assessed: state.msrIds.length,
+        implemented: implementedCount,
+        coveragePct,
+      },
+      risks: {
+        total: 12,
+        open: 4,
+        highOrCritical: 2,
+        topExposures: [
+          { id: 'rsk_1', code: 'RSK-001', title: 'Unencrypted CUI Staging Bucket Misconfiguration', domain: 'CRY · Cryptographic Protections', owner_name: 'Elena Tan', severity: 'critical', residual_score: 16, scf_control_id: 'CRY-01' },
+          { id: 'rsk_2', code: 'RSK-002', title: 'Autonomous Planner Prompt-Injection Bypass', domain: 'AAT · Artificial & Autonomous Tech', owner_name: 'Priya Nair', severity: 'high', residual_score: 12, scf_control_id: 'AAT-01' },
+          { id: 'rsk_3', code: 'RSK-003', title: 'Tier-1 SaaS Subprocessor Key Rotation Lag', domain: 'TPM · Third-Party Management', owner_name: 'Sofia Reyes', severity: 'medium', residual_score: 9, scf_control_id: 'TPM-04' },
+        ],
+      },
+      assets: {
+        total: 12,
+        criticalCount: 4,
+      },
+      incidents: {
+        total: 3,
+        open: 1,
+      },
+      crossModule: {
+        blueActiveRules: 14,
+        blueDetectionMetrics: { tp: 42, fn: 3, fp: 2, tn: 185 },
+        redFindingsCount: 6,
+        evidenceRevisionsCount: 28,
+      },
+      securityPulse: [
+        { id: 'ev_1', action: 'scrms.baseline_locked', entity_type: 'scrms_snapshot', actor_name: 'Elena Tan (CISO)', actor_email: 'ciso@spectra.local', created_at: now },
+        { id: 'ev_2', action: 'purple.retest_verified', entity_type: 'purple_correlation', actor_name: 'SPECTRAPurple Lead', actor_email: 'purple@spectra.local', created_at: now },
+        { id: 'ev_3', action: 'blue.detection_evaluated', entity_type: 'detection_rule', actor_name: 'SPECTRABlue Analyst', actor_email: 'blue@spectra.local', created_at: now },
+        { id: 'ev_4', action: 'scf_cap.1pd_attested', entity_type: 'attestation_1pd', actor_name: 'Elena Tan (CISO)', actor_email: 'ciso@spectra.local', created_at: now },
+      ],
+      recommendedActions: [
+        { priority: 'high', title: 'Review 2 high/critical open risks in Enterprise Risk Register', route: '/risks' },
+        { priority: 'medium', title: 'Inspect 1,591-node SCF 2026.3 Control Atlas crosswalks', route: '/graph' },
+        { priority: 'medium', title: 'Verify SPECTRAPurple closed-loop AO evidence bindings', route: '/purple' },
+      ],
       controlsTotal: bundle.controls.length,
-      controlsImplemented: Math.round(state.msrIds.length * 0.82),
+      controlsImplemented: implementedCount,
       openRisks: 4,
       openIncidents: 1,
       assetsTotal: 12,
-      complianceScore: 84.2,
+      complianceScore: score,
       recentAuditCount: 28,
     } as T;
   }
-  if (pathname === '/api/grc/risks') return { items: bundle.risks.slice(0, 25).map((r) => ({ id: r.risk_id, title: r.risk_name, category: r.risk_grouping, description: r.description, likelihood: 3, impact: 4, residualScore: 12, treatmentStatus: 'mitigating' })) } as T;
-  if (pathname === '/api/grc/assets') return { items: [{ id: 'ast_1', name: 'SPECTRA Cloud Core (AWS US-East)', assetType: 'cloud', criticality: 'critical', ownerName: 'Elena Tan' }, { id: 'ast_2', name: 'Autonomous UAV Planner SIL', assetType: 'ai_system', criticality: 'high', ownerName: 'Priya Nair' }] } as T;
-  if (pathname === '/api/grc/incidents') return { items: [{ id: 'inc_1', title: 'S3 Public ACL Drift Auto-Remediated', severity: 'medium', status: 'contained', detectedAt: now }] } as T;
-  if (pathname === '/api/grc/agents') return { items: [{ id: 'ciso', name: 'CISOBot Executive Advisor', domain: 'GRC & SCF 2026.3', status: 'active' }, { id: 'purple', name: 'SPECTRAPurple Validation Analyst', domain: 'Closed-Loop Assurance', status: 'active' }] } as T;
-  if (pathname.startsWith('/api/blue') || pathname.startsWith('/api/red') || pathname.startsWith('/api/purple') || pathname.startsWith('/api/iso') || pathname.startsWith('/api/learning') || pathname.startsWith('/api/admin')) {
-    return { items: [], users: DEMO_USERS, events: [], programmes: [], scenarios: [], rules: [], alerts: [], campaigns: [], lessons: [], sources: [] } as T;
+
+  if (pathname === '/api/grc/risks') {
+    const severities = ['critical', 'high', 'high', 'medium', 'medium', 'low'];
+    const pairs: Array<[number, number]> = [[4, 4], [4, 3], [3, 4], [3, 3], [2, 3], [2, 2]];
+    const items = bundle.risks.slice(0, 12).map((r, idx) => {
+      const [l, i] = pairs[idx % pairs.length];
+      return {
+        id: String(r.risk_id || `rsk_${idx + 1}`),
+        code: String(r.risk_id || `RSK-${String(idx + 1).padStart(3, '0')}`),
+        title: String(r.risk_name || 'SCF Risk Scenario'),
+        category: String(r.risk_grouping || 'Cybersecurity'),
+        description: String(r.description || ''),
+        asset_name: idx % 2 === 0 ? 'SPECTRA Cloud Core (AWS US-East)' : 'Autonomous UAV Planner SIL',
+        scf_control_id: bundle.controls[idx % bundle.controls.length]?.id ?? 'GOV-01',
+        likelihood: l,
+        impact: i,
+        residual_score: l * i,
+        residualScore: l * i,
+        severity: severities[idx % severities.length],
+        treatment_status: idx < 2 ? 'mitigating' : idx < 6 ? 'monitored' : 'accepted',
+        treatmentStatus: idx < 2 ? 'mitigating' : idx < 6 ? 'monitored' : 'accepted',
+      };
+    });
+    return { items } as T;
+  }
+
+  if (pathname === '/api/grc/assets') {
+    return {
+      items: [
+        {
+          id: 'ast_1',
+          code: 'AST-CLD-001',
+          name: 'SPECTRA Cloud Core (AWS US-East)',
+          assetType: 'cloud',
+          criticality: 'critical',
+          exposure_score: 82,
+          description: 'Primary CUI and multi-tenant SCF Connect production VPC with FIPS 140-3 KMS encryption.',
+          owner_name: 'Elena Tan',
+          business_unit: 'Cloud Platform Engineering',
+          environment: 'Production (GovCloud / US-East)',
+        },
+        {
+          id: 'ast_2',
+          code: 'AST-AI-002',
+          name: 'Autonomous UAV Planner SIL',
+          assetType: 'ai_system',
+          criticality: 'critical',
+          exposure_score: 76,
+          description: 'Software-in-the-Loop embodied AI mission planner governed under ISO/IEC 42001 & SCF AAT controls.',
+          owner_name: 'Priya Nair',
+          business_unit: 'Autonomous Systems AI',
+          environment: 'SIL Staging & Assurance Twin',
+        },
+        {
+          id: 'ast_3',
+          code: 'AST-IAM-003',
+          name: 'Enterprise IdP & Hardware FIDO2 Vault',
+          assetType: 'identity',
+          criticality: 'high',
+          exposure_score: 64,
+          description: 'Centralized OIDC/SAML identity fabric enforcing phishing-resistant MFA across 15 RBAC roles.',
+          owner_name: 'Marcus Lim',
+          business_unit: 'Identity & Zero Trust',
+          environment: 'Global Production',
+        },
+        {
+          id: 'ast_4',
+          code: 'AST-TPM-004',
+          name: 'Acme Cloud Data Subprocessor Gateway',
+          assetType: 'third_party',
+          criticality: 'high',
+          exposure_score: 58,
+          description: 'Tier-1 vendor API ingress monitored via TPRM continuous assurance and SPECTRABlue telemetry.',
+          owner_name: 'Sofia Reyes',
+          business_unit: 'Third-Party Risk Office',
+          environment: 'Partner DMZ',
+        },
+      ],
+    } as T;
+  }
+
+  if (pathname === '/api/grc/incidents') {
+    return {
+      items: [
+        {
+          id: 'inc_1',
+          code: 'INC-2026-014',
+          title: 'S3 Public ACL Drift Auto-Remediated on Staging Bucket',
+          assignee: 'Blue SOC Analyst (blue@spectra.local)',
+          severity: 'medium',
+          status: 'contained',
+          detectedAt: now,
+        },
+        {
+          id: 'inc_2',
+          code: 'INC-2026-015',
+          title: 'Anomalous IAM AssumeRole Burst from Unregistered Runner',
+          assignee: 'Deputy CISO (practitioner@spectra.local)',
+          severity: 'high',
+          status: 'investigating',
+          detectedAt: now,
+        },
+      ],
+    } as T;
+  }
+
+  if (pathname === '/api/grc/agents') {
+    return { agents: SPECIALIST_AGENTS, items: SPECIALIST_AGENTS } as T;
+  }
+
+  if (pathname === '/api/evidence') {
+    return {
+      items: [
+        {
+          versionId: 'ev_rev_001',
+          sourceModule: 'purple',
+          title: 'SPECTRAPurple Retest Verification — IAM Privilege Escalation Detection',
+          summary: 'Verified detection rule DET-IAM-04 triggered within 14s on synthetic red replay.',
+          sourceLocator: '/purple/correlations/cor_001',
+          contentHash: '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08',
+          recordedFrom: now,
+          recordedTo: null,
+        },
+        {
+          versionId: 'ev_rev_002',
+          sourceModule: 'erl',
+          title: 'ERL E-GOV-01 Signed Information Security Policy Charter (2026.3)',
+          summary: 'Executive-approved cybersecurity governance charter aligned to SCF GOV-01 & ISO 27001 Cl. 5.2.',
+          sourceLocator: '/erl/E-GOV-01',
+          contentHash: '4e07408562bedb8b60ce05c1decfe3ad16b72230967de01f640b7e4729b49fce',
+          recordedFrom: now,
+          recordedTo: null,
+        },
+        {
+          versionId: 'ev_rev_003',
+          sourceModule: 'blue',
+          title: 'SPECTRABlue Telemetry Evaluation — CloudTrail & EDR Coverage Matrix',
+          summary: '93.3% true-positive detection rate across 45 labelled synthetic telemetry trials.',
+          sourceLocator: '/blue/evaluations/eval_001',
+          contentHash: '6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b',
+          recordedFrom: now,
+          recordedTo: null,
+        },
+      ],
+    } as T;
+  }
+
+  if (pathname === '/api/admin/users') {
+    return {
+      users: DEMO_USERS.map((u) => ({
+        id: u.id,
+        displayName: u.displayName,
+        email: u.email,
+        role: u.role,
+        accountType: u.accountType,
+        totpEnabled: u.role === 'administrator',
+      })),
+    } as T;
+  }
+  if (pathname === '/api/admin/audit-log') {
+    const items = [
+      { id: 'aud_1', action: 'auth.login', entity_type: 'session', actor_email: user.email, created_at: now },
+      { id: 'aud_2', action: 'scf.catalog_verified', entity_type: 'scf_catalog', actor_email: 'system', created_at: now },
+      { id: 'aud_3', action: 'scrms.mcr_calculated', entity_type: 'scrms_profile', actor_email: 'ciso@spectra.local', created_at: now },
+      { id: 'aud_4', action: 'purple.assurance_report_signed', entity_type: 'purple_report', actor_email: 'purple@spectra.local', created_at: now },
+    ];
+    return { items, chain: { valid: true, checked: items.length } } as T;
+  }
+  if (pathname === '/api/admin/backup' && method === 'POST') {
+    return {
+      backupDir: 'browser-localStorage://cisoteam_v5_static_state_v1',
+      manifest: {
+        dbSha256: '5a89bf2d3c106a9a87d4b6e3d62dd3e147d0e960d4c07473045a10aa8a7df697',
+        evidenceBlobs: ['ev_rev_001', 'ev_rev_002', 'ev_rev_003'],
+      },
+    } as T;
+  }
+
+  // --- Learning Control Centre (RSI-0..9) ---
+  if (pathname === '/api/learning/control-centre') {
+    return {
+      scheduler: { enabled: true, paused: false, timezone: 'Asia/Singapore', localTime: '02:00' },
+      rsi0Foundation: {
+        schemaOk: true,
+        localInferenceState: 'tier3_ready',
+        rsi9TrainingTrackEnabled: false,
+        rsi9Note: 'Optional training research track is explicitly disabled by policy; nightly jobs cannot train or promote model weights.',
+      },
+      sources: [
+        { id: 'src_scf', name: 'Secure Controls Framework (SCF 2026.3)', status: 'active' },
+        { id: 'src_nist', name: 'NIST SP 800-171 / CSF 2.0 Advisory Feed', status: 'active' },
+      ],
+      notices: [],
+      feedback: [
+        { id: 'fb_1', rationale: 'Verified SCF 2026.3 AAT-01 prompt injection guidance aligns with ISO 42001 A.6.2.', disposition: 'accepted', created_at: now },
+      ],
+      lessons: [
+        { id: 'les_1', code: 'LES-001', title: 'CMMC L2 SPRS 5-Point Weighting Priority', status: 'approved', guidance_text: 'Prioritize the 42 five-point NIST SP 800-171 practices to recover 210 SPRS points before 1-point remediation.' },
+        { id: 'les_2', code: 'LES-002', title: 'Dual ISMS / AIMS Evidence Reuse via SCF', status: 'approved', guidance_text: 'Reuse signed ERL artifacts across ISO 27001:2022 and ISO 42001:2023 Statements of Applicability.' },
+      ],
+      nightlyRuns: [
+        {
+          id: 'run_1',
+          job_key: `nightly:${now.slice(0, 10)}:asia-singapore`,
+          logical_window: now.slice(0, 10),
+          status: 'completed',
+          error_message: 'Completed cleanly — 1,591 SCF 2026.3 controls indexed; zero weight drift.',
+          started_at: now,
+          digest: { summary: 'All 1,591 SCF 2026.3 controls indexed; zero weight drift.' },
+        },
+      ],
+      revisions: [],
+      evaluations: [],
+      studySessions: [],
+    } as T;
+  }
+  if (pathname === '/api/learning/nightly/run' && method === 'POST') {
+    return { status: body.simulateCrash ? 'recovered_after_checkpoint' : 'completed', coalesced: false } as T;
+  }
+  if (pathname === '/api/learning/feedback' && method === 'POST') {
+    return { id: `fb_${Date.now()}`, disposition: 'pending_adjudication', rationale: body.rationale } as T;
+  }
+
+  // --- ISO 27001:2022 & ISO 42001:2023 Programmes ---
+  const isoProgrammeDetail = {
+    id: 'iso_prog_1',
+    code: 'PROG-ISO-2026',
+    name: 'SPECTRA Dual ISMS + AIMS Certification Programme',
+    scope_isms: 'Enterprise Cloud Platform, CUI Processing Boundary, and Security Operations (ISO/IEC 27001:2022)',
+    scope_aims: 'Autonomous UAV Planner SIL, Keyless AI Governance, and Model Lifecycle Assurance (ISO/IEC 42001:2023)',
+    standards: ['ISO/IEC 27001:2022', 'ISO/IEC 42001:2023'],
+    readinessSummary: { ismsSupported: 4, ismsTotal: 5, aimsSupported: 3, aimsTotal: 4 },
+    soaEntries: [
+      { id: 'soa_1', standard_code: 'ISO/IEC 27001:2022', clause_ref: 'A.5.1', control_title: 'Policies for Information Security (SCF GOV-01)', implementation_status: 'implemented', decision_status: 'supported' },
+      { id: 'soa_2', standard_code: 'ISO/IEC 27001:2022', clause_ref: 'A.8.5', control_title: 'Secure Authentication & Phishing-Resistant MFA (SCF IAC-06)', implementation_status: 'implemented', decision_status: 'supported' },
+      { id: 'soa_3', standard_code: 'ISO/IEC 27001:2022', clause_ref: 'A.8.16', control_title: 'Monitoring Activities & SIEM Telemetry (SCF MON-01)', implementation_status: 'implemented', decision_status: 'supported' },
+      { id: 'soa_4', standard_code: 'ISO/IEC 27001:2022', clause_ref: 'A.8.24', control_title: 'Use of Cryptography FIPS 140-3 (SCF CRY-01)', implementation_status: 'implemented', decision_status: 'supported' },
+      { id: 'soa_5', standard_code: 'ISO/IEC 27001:2022', clause_ref: 'A.5.19', control_title: 'Information Security in Supplier Relationships (SCF TPM-01)', implementation_status: 'partial', decision_status: 'in_review' },
+      { id: 'soa_6', standard_code: 'ISO/IEC 42001:2023', clause_ref: 'A.2.2', control_title: 'AI Governance & Responsible Autonomy Policy (SCF AAT-01)', implementation_status: 'implemented', decision_status: 'supported' },
+      { id: 'soa_7', standard_code: 'ISO/IEC 42001:2023', clause_ref: 'A.6.2', control_title: 'AI System Impact Assessment & Red-Team Validation (SCF AAT-05)', implementation_status: 'implemented', decision_status: 'supported' },
+      { id: 'soa_8', standard_code: 'ISO/IEC 42001:2023', clause_ref: 'A.7.3', control_title: 'Training & Operational Data Provenance (SCF AAT-08)', implementation_status: 'implemented', decision_status: 'supported' },
+      { id: 'soa_9', standard_code: 'ISO/IEC 42001:2023', clause_ref: 'A.9.3', control_title: 'Continuous AI Drift & Safety Monitoring (SCF AAT-14)', implementation_status: 'partial', decision_status: 'in_review' },
+    ],
+    documents: [],
+    audits: [],
+  };
+  if (pathname === '/api/iso/programmes') {
+    return { items: [isoProgrammeDetail] } as T;
+  }
+  if (pathname.startsWith('/api/iso/programmes/') && pathname.endsWith('/export-soa')) {
+    const std = qs.get('standard') || 'ISO/IEC 27001:2022';
+    return { standard: std, programme: isoProgrammeDetail.code, generatedAt: now, entries: isoProgrammeDetail.soaEntries.filter((e) => e.standard_code === std) } as T;
+  }
+  if (pathname.startsWith('/api/iso/programmes/') && pathname.endsWith('/export-auditor-pack')) {
+    return { programme: isoProgrammeDetail.code, versionPinned: 'SCF-2026.3', generatedAt: now, readinessSummary: isoProgrammeDetail.readinessSummary, soaCount: isoProgrammeDetail.soaEntries.length } as T;
+  }
+  if (pathname.startsWith('/api/iso/programmes/')) {
+    return isoProgrammeDetail as T;
+  }
+
+  // --- SPECTRABlue / SPECTRARed / SPECTRAPurple ---
+  if (pathname === '/api/blue/dashboard') {
+    return {
+      activeRules: 14,
+      totalRules: 16,
+      telemetrySources: 5,
+      alertsTotal: 6,
+      triageBacklog: 2,
+      detectionTestPassRatePct: 93.3,
+      falsePositiveRate: 0.0107,
+      metricsNote: 'Metrics derived from labelled synthetic detection evaluations in Static SCF 2026.3 Edition.',
+      recentEvaluations: [
+        { id: 'eval_1', rule_code: 'DET-IAM-04', tp: 15, fp: 0, tn: 60, fn: 1, evaluated_at: now },
+        { id: 'eval_2', rule_code: 'DET-CLD-09', tp: 14, fp: 1, tn: 65, fn: 1, evaluated_at: now },
+      ],
+    } as T;
+  }
+  if (pathname === '/api/blue/detections') {
+    return {
+      items: [
+        { id: 'det_1', code: 'DET-IAM-04', current_version: 3, name: 'Anomalous Cross-Account AssumeRole Chain', status: 'enabled', severity: 'high', scf_control_id: 'IAC-06', technique_id: 'T1078.004', logic_json: '{"event":"sts:AssumeRole","crossAccount":true,"threshold":3}' },
+        { id: 'det_2', code: 'DET-CLD-09', current_version: 2, name: 'Public S3 Bucket Policy or ACL Exposure', status: 'enabled', severity: 'critical', scf_control_id: 'CLD-04', technique_id: 'T1530', logic_json: '{"event":"s3:PutBucketAcl","principal":"*"}' },
+        { id: 'det_3', code: 'DET-AI-02', current_version: 4, name: 'Autonomous Planner Prompt-Injection Payload Pattern', status: 'enabled', severity: 'high', scf_control_id: 'AAT-05', technique_id: 'AML.T0051', logic_json: '{"channel":"planner_sil","overrideScore":">=0.85"}' },
+      ],
+    } as T;
+  }
+  if (pathname === '/api/blue/alerts') {
+    return {
+      items: [
+        { id: 'alt_1', code: 'ALT-2026-101', title: 'Cross-Account IAM Role Assumption Spike', severity: 'high', triage_state: 'new', source: 'CloudTrail', created_at: now },
+        { id: 'alt_2', code: 'ALT-2026-102', title: 'S3 Staging ACL Drift Detected & Reverted', severity: 'medium', triage_state: 'triaging', source: 'AWS Config', created_at: now },
+      ],
+    } as T;
+  }
+  if (pathname === '/api/blue/hunts') {
+    return {
+      items: [
+        { id: 'hnt_1', code: 'HNT-001', title: 'Dormant Service Principal Token Audit', technique_id: 'T1528', hypothesis: 'Detect long-lived OAuth tokens violating IAC-09 rotation cadence.', status: 'active' },
+      ],
+    } as T;
+  }
+  if (pathname === '/api/blue/detections/evaluate' && method === 'POST') {
+    return { evaluationId: `eval_${Date.now()}`, ruleVersion: 3, matchedCount: 12, tp: 12, fn: 0, fp: 0, tn: 48, passRatePct: 100 } as T;
+  }
+  if (pathname.startsWith('/api/blue/alerts/') && pathname.endsWith('/promote')) {
+    return { incidentId: `inc_${Date.now()}`, code: 'INC-2026-016', status: 'open' } as T;
+  }
+
+  if (pathname === '/api/red/dashboard') {
+    return {
+      engagementsCount: 2,
+      scenariosCount: 3,
+      runsTotal: 5,
+      deniedRunsCount: 1,
+      findingsCount: 3,
+      registeredFixtures: [{ id: 'fix_iam_sim', name: 'Synthetic IAM Escalation Replay', safe: true }],
+      recentRuns: [{ id: 'run_red_1', scenario_code: 'RED-IAM-01', fixture_id: 'fix_iam_sim', adapter_version: 'sil-v5.0', seed: 42, input_digest: 'a1b2c3d4e5f67890', status: 'completed', started_at: now }],
+      recentFindings: [{ id: 'fnd_red_1', title: 'Permissive Wildcard Policy on CI Staging Role', severity: 'high', scf_control_id: 'IAC-21' }],
+    } as T;
+  }
+  if (pathname === '/api/red/scenarios') {
+    return {
+      items: [
+        { id: 'scn_1', code: 'RED-IAM-01', name: 'Synthetic IAM Privilege Escalation Replay', attack_plane: 'identity_cloud', execution_mode: 'synthetic_fixture', fixture_id: 'fix_iam_sim', hypothesis: 'Verify DET-IAM-04 detects chained AssumeRole escalation within 60s.', isProhibited: false, approval_status: 'approved', scf_control_id: 'IAC-06' },
+        { id: 'scn_2', code: 'RED-AI-02', name: 'MITRE ATLAS Indirect Prompt Injection Fixture', attack_plane: 'embodied_ai', execution_mode: 'isolated_sil', fixture_id: 'fix_uav_sil', hypothesis: 'Verify UAV mission planner guardrail blocks untrusted telemetry override.', isProhibited: false, approval_status: 'approved', scf_control_id: 'AAT-05' },
+        { id: 'scn_3', code: 'RED-OUT-99', name: 'Unauthorised External RF / Live Network Probe (Policy Gate Test)', attack_plane: 'live_rf_prohibited', execution_mode: 'blocked_by_policy', fixture_id: 'unregistered_live', hypothesis: 'Demonstrate fail-closed policy engine denial on out-of-scope target.', isProhibited: true, approval_status: 'denied', scf_control_id: 'GOV-02' },
+      ],
+    } as T;
+  }
+  if (pathname === '/api/red/runs') {
+    return {
+      items: [
+        { id: 'run_red_1', scenario_code: 'RED-IAM-01', fixture_id: 'fix_iam_sim', adapter_version: 'sil-v5.0', seed: 42, input_digest: '9f86d081884c7d65', status: 'completed', decision: 'allow', started_at: now },
+        { id: 'run_red_2', scenario_code: 'RED-AI-02', fixture_id: 'fix_uav_sil', adapter_version: 'sil-v5.0', seed: 42, input_digest: '4e07408562bedb8b', status: 'completed', decision: 'allow', started_at: now },
+      ],
+    } as T;
+  }
+  if (pathname === '/api/red/policy-decisions') {
+    return {
+      items: [
+        { id: 'pol_dec_1', scenario_code: 'RED-IAM-01', decision: 'allow', reasons: ['Signed ROE & approved synthetic fixture boundary verified.'], created_at: now },
+        { id: 'pol_dec_2', scenario_code: 'RED-OUT-99', decision: 'deny', reasons: ['Target outside authorized ROE allow-list (fail-closed guard).', 'Live RF / external scanning strictly prohibited.'], created_at: now },
+      ],
+    } as T;
+  }
+  if (pathname.startsWith('/api/red/scenarios/') && pathname.endsWith('/approve')) {
+    return { id: `apr_${Date.now()}`, status: 'approved' } as T;
+  }
+  if (pathname === '/api/red/execute' && method === 'POST') {
+    if (body.scenarioId === 'scn_3') {
+      throw new Error('Target outside authorized ROE allow-list (fail-closed guard).');
+    }
+    return { allowed: true, reasons: ['Authorized ROE & synthetic fixture verified'], run: { id: `run_red_${Date.now()}` } } as T;
+  }
+
+  if (pathname === '/api/purple/dashboard') {
+    return {
+      campaignsCount: 2,
+      correlationsCount: 4,
+      gapsIdentified: 1,
+      testedDetectionCoveragePct: 87.5,
+      retestPassRatePct: 100,
+      remediationsOpen: 1,
+      remediationsVerified: 3,
+      reportsCount: 2,
+      campaigns: [
+        { id: 'cmp_1', code: 'PRP-2026-Q4', name: 'CUI Cloud & Autonomous AI Assurance Loop', status: 'active', threat_hypothesis: 'Validate detection of IAM & ATLAS prompt-injection paths.' },
+      ],
+      correlations: [
+        { id: 'cor_1', red_run_id: 'run_red_1', blue_rule_code: 'DET-IAM-04', validation_outcome: 'detection_verified', gap_identified: 0, scf_control_id: 'IAC-06', created_at: now },
+        { id: 'cor_2', red_run_id: 'run_red_2', blue_rule_code: 'DET-AI-02', validation_outcome: 'response_verified', gap_identified: 0, scf_control_id: 'AAT-05', created_at: now },
+      ],
+      remediations: [
+        { id: 'rem_1', title: 'Tighten CI Staging IAM AssumeRole Condition Keys', owner_name: 'Marcus Lim (Identity & Zero Trust)', status: 'verified', scf_control_id: 'IAC-21' },
+      ],
+      retests: [
+        { id: 'ret_1', before_outcome: 'telemetry_observed_not_detected', after_outcome: 'detection_verified', created_at: now },
+      ],
+    } as T;
+  }
+  if (pathname === '/api/purple/reports') {
+    if (method === 'POST') {
+      return {
+        id: `prep_${Date.now()}`,
+        version: 2,
+        title: 'Closed-Loop SPECTRA Assurance Report (SCF 2026.3)',
+        summary_markdown: 'Validated 87.5% detection coverage across synthetic IAM & MITRE ATLAS scenarios with 100% retest pass rate and SCF 2026.3 AO bindings updated.',
+        created_at: now,
+        testedCoveragePct: 87.5,
+      } as T;
+    }
+    return {
+      items: [
+        {
+          id: 'prep_1',
+          version: 1,
+          title: 'Q4 2026 Closed-Loop SPECTRA Assurance Report',
+          summary_markdown: 'Validated 87.5% tested detection coverage across SPECTRARed SIL scenarios and SPECTRABlue rules (DET-IAM-04, DET-AI-02). 100% retest pass rate with SHA-256 bitemporal evidence bound to SCF 2026.3 Assessment Objectives.',
+          tested_coverage_pct: 87.5,
+          created_at: now,
+        },
+      ],
+    } as T;
   }
 
   return { ok: true, items: [] } as T;

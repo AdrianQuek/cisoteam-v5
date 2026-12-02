@@ -20,7 +20,7 @@ interface AoItem {
   methodInterview: boolean;
   methodTest: boolean;
   inherited: boolean;
-  reciprocalAos: string[];
+  reciprocalAos: string[] | string;
   evidenceCount?: number;
   findingsNotes?: string | null;
 }
@@ -289,11 +289,18 @@ export const AuditsPage: React.FC = () => {
                   </td>
                   <td className="p-3 max-w-md">
                     <div>{ao.aoStatement}</div>
-                    {ao.reciprocalAos && ao.reciprocalAos.length > 0 && (
-                      <div className="text-[10px] text-cyan-300 mt-1 flex items-center gap-1">
-                        <Layers size={11} /> Reciprocal AOs: {ao.reciprocalAos.slice(0, 4).join(', ')}
-                      </div>
-                    )}
+                    {(() => {
+                      const rec = Array.isArray(ao.reciprocalAos)
+                        ? ao.reciprocalAos
+                        : typeof ao.reciprocalAos === 'string'
+                          ? ao.reciprocalAos.split(/[\r\n,]+/).map((s) => s.trim()).filter(Boolean)
+                          : [];
+                      return rec.length > 0 ? (
+                        <div className="text-[10px] text-cyan-300 mt-1 flex items-center gap-1">
+                          <Layers size={11} /> Reciprocal AOs: {rec.slice(0, 4).join(', ')}
+                        </div>
+                      ) : null;
+                    })()}
                   </td>
                   <td className="p-3 whitespace-nowrap space-y-1">
                     <div className="badge bg-slate-800">AR {ao.scrCapAr || '—'}</div>

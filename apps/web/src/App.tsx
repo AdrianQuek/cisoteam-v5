@@ -3,6 +3,7 @@ import { BrowserRouter, HashRouter, Routes, Route, Navigate, useLocation } from 
 import { AuthProvider, useAuth, getDefaultRouteForRole } from './lib/auth';
 import { AppShell } from './components/AppShell';
 import { SiteAccessGate } from './components/SiteAccessGate';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { LoginPage } from './pages/auth/LoginPage';
 import { DashboardPage } from './pages/grc/DashboardPage';
 import { ControlsPage } from './pages/grc/ControlsPage';
@@ -66,7 +67,11 @@ const Protected: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     return <Navigate to="/assessor-portal" replace />;
   }
 
-  return <AppShell>{children}</AppShell>;
+  return (
+    <AppShell>
+      <ErrorBoundary key={location.pathname}>{children}</ErrorBoundary>
+    </AppShell>
+  );
 };
 
 const RoleHomeRedirect: React.FC = () => {
@@ -88,9 +93,10 @@ const AppRouter: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   import.meta.env.VITE_STATIC_DEMO === 'true' ? <HashRouter>{children}</HashRouter> : <BrowserRouter>{children}</BrowserRouter>;
 
 export const App: React.FC = () => (
-  <SiteAccessGate>
-    <AuthProvider>
-      <AppRouter>
+  <ErrorBoundary>
+    <SiteAccessGate>
+      <AuthProvider>
+        <AppRouter>
         <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<LoginPage />} />
@@ -174,7 +180,8 @@ export const App: React.FC = () => (
 
           <Route path="*" element={<RoleHomeRedirect />} />
         </Routes>
-      </AppRouter>
-    </AuthProvider>
-  </SiteAccessGate>
+        </AppRouter>
+      </AuthProvider>
+    </SiteAccessGate>
+  </ErrorBoundary>
 );
