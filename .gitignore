@@ -3,7 +3,8 @@ dist/
 build/
 .env
 .env.local
-data/
+/data/
+/apps/api/data/
 *.db
 *.db-wal
 *.db-shm

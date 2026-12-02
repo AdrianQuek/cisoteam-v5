@@ -1,5 +1,5 @@
 import React from 'react';
-import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { BrowserRouter, HashRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth, getDefaultRouteForRole } from './lib/auth';
 import { AppShell } from './components/AppShell';
 import { LoginPage } from './pages/auth/LoginPage';
@@ -83,9 +83,12 @@ const RoleHomeRedirect: React.FC = () => {
   return <Navigate to={getDefaultRouteForRole(user.role)} replace />;
 };
 
+const AppRouter: React.FC<{ children: React.ReactNode }> = ({ children }) =>
+  import.meta.env.VITE_STATIC_DEMO === 'true' ? <HashRouter>{children}</HashRouter> : <BrowserRouter>{children}</BrowserRouter>;
+
 export const App: React.FC = () => (
   <AuthProvider>
-    <BrowserRouter>
+    <AppRouter>
       <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<LoginPage />} />
@@ -169,6 +172,6 @@ export const App: React.FC = () => (
 
         <Route path="*" element={<RoleHomeRedirect />} />
       </Routes>
-    </BrowserRouter>
+    </AppRouter>
   </AuthProvider>
 );

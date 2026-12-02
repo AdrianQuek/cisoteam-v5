@@ -1,3 +1,5 @@
+import { isStaticDemoMode, staticApiFetch, staticApiDownloadBlob, staticApiStream } from './static-api';
+
 const TOKEN_KEY = 'cisoteam_v5_token';
 const LEGACY_TOKEN_KEY = 'cisoteam_v4_token';
 const WORKSPACE_KEY = 'cisoteam_v5_workspace_id';
@@ -52,6 +54,10 @@ export async function apiFetch<T = unknown>(
   path: string,
   options: RequestInit = {}
 ): Promise<T> {
+  if (isStaticDemoMode()) {
+    return staticApiFetch<T>(path, options, getStoredToken());
+  }
+
   const headers = buildHeaders(options);
 
   const resp = await fetch(path, {
@@ -86,6 +92,10 @@ export async function apiDownloadBlob(
   filename: string,
   options: RequestInit = {}
 ): Promise<void> {
+  if (isStaticDemoMode()) {
+    return staticApiDownloadBlob(path, filename, getStoredToken());
+  }
+
   const headers = buildHeaders(options, true);
   const resp = await fetch(path, {
     ...options,
@@ -125,6 +135,10 @@ export async function apiStream(
   onChunk: (event: Record<string, unknown>) => void,
   signal?: AbortSignal
 ): Promise<void> {
+  if (isStaticDemoMode()) {
+    return staticApiStream(path, body, onChunk, getStoredToken());
+  }
+
   const headers = buildHeaders({
     method: 'POST',
     headers: { Accept: 'text/event-stream' },
