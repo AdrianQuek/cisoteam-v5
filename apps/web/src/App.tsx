@@ -2,6 +2,7 @@ import React from 'react';
 import { BrowserRouter, HashRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth, getDefaultRouteForRole } from './lib/auth';
 import { AppShell } from './components/AppShell';
+import { SiteAccessGate } from './components/SiteAccessGate';
 import { LoginPage } from './pages/auth/LoginPage';
 import { DashboardPage } from './pages/grc/DashboardPage';
 import { ControlsPage } from './pages/grc/ControlsPage';
@@ -87,9 +88,10 @@ const AppRouter: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   import.meta.env.VITE_STATIC_DEMO === 'true' ? <HashRouter>{children}</HashRouter> : <BrowserRouter>{children}</BrowserRouter>;
 
 export const App: React.FC = () => (
-  <AuthProvider>
-    <AppRouter>
-      <Routes>
+  <SiteAccessGate>
+    <AuthProvider>
+      <AppRouter>
+        <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<LoginPage />} />
         <Route path="/2fa" element={<LoginPage />} />
@@ -170,8 +172,9 @@ export const App: React.FC = () => (
         <Route path="/settings" element={<Protected><AboutPage /></Protected>} />
         <Route path="/about" element={<Protected><AboutPage /></Protected>} />
 
-        <Route path="*" element={<RoleHomeRedirect />} />
-      </Routes>
-    </AppRouter>
-  </AuthProvider>
+          <Route path="*" element={<RoleHomeRedirect />} />
+        </Routes>
+      </AppRouter>
+    </AuthProvider>
+  </SiteAccessGate>
 );
